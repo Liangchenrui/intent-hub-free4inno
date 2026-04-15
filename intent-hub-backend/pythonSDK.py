@@ -2,7 +2,7 @@ from intent_hub import IntentHubClient
 
 client = IntentHubClient(
     endpoint="http://127.0.0.1:5000",
-    access_code="ih_live_team_alpha_xxx",
+    access_code="***REMOVED***",
 )
 
 print(client.whoami())

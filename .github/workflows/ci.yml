@@ -2,41 +2,68 @@ name: ci
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
+          python-version: '3.11'
       - name: Install backend
-        run: python -m pip install -e "intent-hub-backend[dev]"
-
+        run: python -m pip install -e 'intent-hub-backend[dev]'
       - name: Backend tests
-        run: pytest intent-hub-backend/tests -q
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
+        run: |
+          mkdir -p .tmp
+          python -m pytest intent-hub-backend/tests -q
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '22'
           cache: npm
           cache-dependency-path: intent-hub-frontend/package-lock.json
-
       - name: Install frontend dependencies
         working-directory: intent-hub-frontend
         run: npm ci
-
       - name: Frontend build
         working-directory: intent-hub-frontend
         run: npm run build
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Image prefix
+        shell: bash
+        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}-" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: intent-hub-${{ matrix.component }}
+          push: true
+          tags: ${{ env.IMAGE_PREFIX }}${{ matrix.component }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}

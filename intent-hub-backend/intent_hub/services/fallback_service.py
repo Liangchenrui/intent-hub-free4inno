@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from time import monotonic
 
 import httpx
 from pydantic import BaseModel, ConfigDict, StrictInt, model_validator
@@ -51,9 +52,16 @@ class FallbackService:
     def predict(self, query, vector, excluded):
         if not Config.LLM_FALLBACK_ENABLED:
             return default_response()
+        started = monotonic()
         try:
             Config.validate_fallback_settings({})
             return self._predict(query, vector, excluded)
+        except httpx.HTTPStatusError as error:
+            logger.warning(
+                "LLM fallback unavailable (status=%d elapsed_ms=%.1f)",
+                error.response.status_code, (monotonic() - started) * 1000,
+            )
+            return default_response("unavailable")
         except Exception as error:
             # Provider bodies and URLs can contain request data or credentials.
             logger.warning("LLM fallback unavailable (%s)", type(error).__name__)

@@ -1,7 +1,21 @@
 """Return every Agent that reaches its routing threshold."""
 
+import math
+
 from intent_hub.config import Config
 from intent_hub.services.fallback_service import FallbackService
+from intent_hub.utils.logger import logger
+
+
+def _route_score(score: float) -> float | None:
+    """Allow cosine roundoff only at the upper bound of the response contract."""
+    if not math.isfinite(score) or score > 1.0 + 1e-5:
+        logger.warning("Skipping invalid semantic score")
+        return None
+    # Negative cosine similarities are valid but cannot meet a routing threshold.
+    if score < 0:
+        return None
+    return min(score, 1.0)
 
 
 class PredictionService:
@@ -28,16 +42,21 @@ class PredictionService:
             if agent_id in excluded:
                 continue
             agent = agents.get(agent_id)
-            if agent and result["score"] >= agent.score_threshold:
-                score = float(result["score"])
-                current = matches_by_agent.get(agent_id)
-                if current is None or score > current["score"]:
-                    matches_by_agent[agent_id] = {
-                        "agent": agent.details,
-                        "score": score,
-                    }
+            if agent is None:
+                continue
+            raw_score = float(result["score"])
+            output_score = _route_score(raw_score)
+            if output_score is None or raw_score < agent.score_threshold:
+                continue
+            # Keep the raw value for deduplication and ranking even when outputs tie.
+            current = matches_by_agent.get(agent_id)
+            if current is None or raw_score > current[0]:
+                matches_by_agent[agent_id] = (
+                    raw_score, {"agent": agent.details, "score": output_score}
+                )
 
-        matches = sorted(matches_by_agent.values(), key=lambda item: item["score"], reverse=True)
+        ranked = sorted(matches_by_agent.values(), key=lambda item: item[0], reverse=True)
+        matches = [candidate for _, candidate in ranked]
         if matches:
             return {
                 "matched": True,

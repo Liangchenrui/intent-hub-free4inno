@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -226,6 +227,7 @@ def test_route_api_preserves_bupt_envelope_and_auth(system, model, monkeypatch):
     result = response.get_json()
     assert result["success"] is True and result["error"] is None
     assert result["data"]["match_source"] == "llm_fallback"
+    assert result["data"]["agents"][0]["score"] is None
     assert client.post("/predict", json={"text": "查询"}).status_code == 404
 
 
@@ -296,3 +298,55 @@ def test_consecutive_real_http_calls_use_request_scoped_clients(system, monkeypa
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (1.0, 1.0), (1.0000002, 1.0), (1.000001, 1.0),
+    (1.0 + 1e-5, 1.0), (0.8112412, 0.8112412),
+])
+def test_semantic_route_score(system, monkeypatch, raw, expected):
+    monkeypatch.setattr(system.qdrant_client, "search", lambda *a, **kw: [
+        {"score": raw, "payload": {"route_id": 1}},
+    ])
+    result = PredictionService(system).route("查询")
+    assert result["match_source"] == "semantic"
+    assert result["agents"][0]["score"] == expected
+
+
+@pytest.mark.parametrize("raw", [1.01, float("nan"), float("inf"), float("-inf"), -0.2, 0.1])
+def test_unmatched_score_never_reaches_output(system, monkeypatch, caplog, raw):
+    monkeypatch.setattr(Config, "LLM_FALLBACK_ENABLED", False)
+    monkeypatch.setattr(system.qdrant_client, "search", lambda *a, **kw: [
+        {"score": raw, "payload": {"route_id": 1}},
+    ])
+    result = PredictionService(system).route("private-query")
+    assert result["matched"] is False and result["agents"] == []
+    assert result.get("score") is None
+    if not -1 <= raw <= 1:
+        assert "Skipping invalid semantic score" in caplog.text
+    assert "private-query" not in caplog.text
+
+
+def test_semantic_ranking_uses_raw_scores_before_clamping(system, monkeypatch):
+    for agent_id in (2, 3):
+        system.agent_store.upsert(Agent(id=agent_id, title=str(agent_id), details={"id": agent_id}))
+    monkeypatch.setattr(system.qdrant_client, "search", lambda *a, **kw: [
+        {"score": score, "payload": {"route_id": agent_id}}
+        for agent_id, score in [(1, 1.0), (2, 1.0000002), (3, 1.000001), (3, 1.01)]
+    ])
+    result = PredictionService(system).route("查询")
+    assert [(item["agent"]["id"], item["score"]) for item in result["agents"]] == [
+        (3, 1.0), (2, 1.0), (1, 1.0),
+    ]
+
+
+@pytest.mark.parametrize("provider", ["deepseek", "gemini"])
+def test_fallback_http_warning_is_redacted(system, model, monkeypatch, caplog, provider):
+    monkeypatch.setattr(Config, "LLM_PROVIDER", provider)
+    model.status = 429
+    model.content = "private-response"
+    result = PredictionService(system).route("private-query")
+    assert result["fallback_status"] == "unavailable"
+    assert re.search(r"status=429 elapsed_ms=\d+\.\d+", caplog.text)
+    for sensitive in (Config.LLM_API_KEY, "private-query", "private-response", "Authorization"):
+        assert sensitive not in caplog.text

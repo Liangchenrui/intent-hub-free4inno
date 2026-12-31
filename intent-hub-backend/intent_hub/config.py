@@ -238,7 +238,7 @@ class Config:
         # Credentials are environment-only; operational overrides are explicit.
         for key in cls.SECRET_KEYS:
             setattr(cls, key, os.environ.get(key, ""))
-        for key in ("QDRANT_URL", "QDRANT_COLLECTION", "EMBEDDING_SERVICE_URL", "EMBEDDING_MODEL_NAME", "EMBEDDING_API_FORMAT", "AGENT_API_URL", "AGENT_API_LABEL_IDS", "LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "ROUTES_CONFIG_PATH"):
+        for key in ("QDRANT_URL", "QDRANT_COLLECTION", "EMBEDDING_SERVICE_URL", "EMBEDDING_MODEL_NAME", "EMBEDDING_API_FORMAT", "AGENT_API_URL", "AGENT_API_LABEL_IDS", "LLM_PROVIDER", "LLM_API_KEY", "DEFAULT_PASSWORD", "LLM_BASE_URL", "LLM_MODEL", "ROUTES_CONFIG_PATH"):
             # Docker Compose exports an empty string for optional variables.
             # Treat that as unset so it does not erase a value saved in Settings.
             if str(os.environ.get(key, "")).strip():

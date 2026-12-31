@@ -130,3 +130,6 @@ intent-hub-frontend/dist.tar.gz
 *.sqlite3-shm
 *.db-wal
 *.db-shm
+
+# Local secrets / build output
+**/.env
